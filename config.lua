@@ -3,6 +3,8 @@ launcherHotkey = {'option'}
 inputHotkey = {'option'}
 workWifis = {'jishufuwuqi', 'SBY'}
 workWifi = nil
+-- 需要门户认证的 Wi-Fi（未配置时退回 workWifis）
+captiveWifis = {'SBY'}
 outputDeviceName = 'MacBook Pro扬声器'
 englishInputSourceID = 'com.apple.keylayout.ABC'
 chineseInputSourceID = 'com.tencent.inputmethod.wetype.pinyin'

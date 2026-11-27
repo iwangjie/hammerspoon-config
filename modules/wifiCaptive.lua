@@ -1,6 +1,10 @@
 --- wifiCaptive.lua
 --- Wi-Fi 断网后自动检测并认证强制门户（Captive Portal）。
 ---
+--- 仅对 config.lua 的 captiveWifis（默认 {'SBY'}）生效；workWifis 只用于静音。
+--- 门户请求固定走 Wi-Fi 接口（en0），避免 FlClash 等 TUN VPN 把 10.10.10.1
+--- 劫持成空响应（curl exit 52）而误判为“需要认证”。
+---
 --- 检测原理：直接向公司网关 http://10.10.10.1:8081/logout_info 发请求。
 --- 已认证时返回 UserName:王杰，需要认证时则返回不同内容（无此字段）。
 ---
@@ -27,6 +31,8 @@ local PROBE_TIMEOUT = 8
 
 local CNA_PATH = "/System/Library/CoreServices/Captive Network Assistant.app"
 local CURL = "/usr/bin/curl"
+-- 门户请求必须走 Wi-Fi 接口，否则会被 VPN（FlClash utun）劫持成假响应
+local WIFI_IF = "en0"
 local PROBE_APPLE_URL = "http://captive.apple.com/hotspot-detect.html"
 local USER_AGENT =
   "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/151.0.0.0 Safari/537.36"
@@ -64,13 +70,22 @@ local pushDedup = { title = "", time = 0 }
 
 -- ==================== 工具函数 ====================
 
-local function isWorkWifi(networkName)
+-- 只有 captiveWifis（默认 SBY）需要门户认证；workWifis 仅用于静音等其它逻辑。
+local function isCaptiveWifi(networkName)
   if not networkName then return false end
-  if workWifi and networkName == workWifi then return true end
-  for _, wifiName in ipairs(workWifis or {}) do
+  local names = captiveWifis
+  if names == nil then
+    if workWifi and networkName == workWifi then return true end
+    names = workWifis or {}
+  end
+  for _, wifiName in ipairs(names) do
     if networkName == wifiName then return true end
   end
   return false
+end
+
+local function onCaptiveWifi()
+  return isCaptiveWifi(hs.wifi.currentNetwork())
 end
 
 local function notify(text)
@@ -103,6 +118,19 @@ local function stopAuthRetryTimer()
     state.authRetryTimer:stop()
     state.authRetryTimer = nil
   end
+end
+
+-- 离开认证网络时终止所有探测/重试链，避免在其它网络上继续认证和弹窗。
+local function stopChecks()
+  if state.checkTimer then
+    state.checkTimer:stop()
+    state.checkTimer = nil
+  end
+  stopAuthRetryTimer()
+  state.checking = false
+  state.fastAttempts = 0
+  state.autoAuthAttempts = 0
+  state.manualAttempts = 0
 end
 
 -- 用 hs.task 跑 curl，将输出写入临时文件，然后回调中读取原始字节。
@@ -165,6 +193,7 @@ end
 local function httpGet(url, callback)
   curlWriteToFile({
     "--max-time", tostring(PROBE_TIMEOUT), "--insecure", "-s",
+    "--interface", WIFI_IF,
     "-H", "Cookie: " .. creds.loginCookie,
     "-A", USER_AGENT,
     url
@@ -174,6 +203,7 @@ end
 local function httpPost(url, data, callback)
   curlWriteToFile({
     "--max-time", tostring(PROBE_TIMEOUT), "--insecure", "-s",
+    "--interface", WIFI_IF,
     "-X", "POST",
     "-H", "Content-Type: application/x-www-form-urlencoded",
     "-H", "Origin: " .. creds.portalBase,
@@ -208,7 +238,7 @@ local function probeOnce(callback)
         .. " hasUserName=" .. tostring(body:find("UserName:", 1, true) and true or false))
       -- curl exit 码：0 成功；52 = CURLE_GOT_NOTHING（连接成功但响应为空）
       -- 对锐捷 ePortal，未认证时网关对 logout_info 就返回空响应（exit=52）。
-      -- 因此只要请求能到达网关（连接层成功），响应里没有 UserName: 就视为 captive。
+      -- 请求固定走 en0，VPN/代理无法再伪造这个响应。
       local connectionOk = (exitCode == 0) or (exitCode == 52)
       if connectionOk and body:find("UserName:", 1, true) then
         callback("online")
@@ -244,6 +274,10 @@ local function onStatusChanged(result, source)
 end
 
 local function probeNetwork(callback)
+  if not onCaptiveWifi() then
+    callback("skipped")
+    return
+  end
   probeOnce(function(result)
     if result ~= "offline" then
       onStatusChanged(result)
@@ -279,7 +313,19 @@ local function closeCaptiveAssistant()
 end
 
 local function recheckUntilOnline(tag)
+  if not onCaptiveWifi() then
+    log(tag .. ": left captive Wi-Fi, stop recheck")
+    if state.cnaApp then closeCaptiveAssistant() end
+    stopChecks()
+    return
+  end
   probeNetwork(function(result)
+    if result == "skipped" then
+      log(tag .. ": left captive Wi-Fi, stop recheck")
+      if state.cnaApp then closeCaptiveAssistant() end
+      stopChecks()
+      return
+    end
     if result == "online" then
       log(tag .. ": network online")
       notify("Wi-Fi 认证完成，网络已恢复")
@@ -307,6 +353,11 @@ end
 -- ==================== 自动认证（锐捷 ePortal） ====================
 
 local function autoAuthDone(result)
+  if result == "skipped" then
+    log("Left captive Wi-Fi, stop auto auth")
+    stopChecks()
+    return
+  end
   if result == "online" then
     log("Auto auth success, network is online")
     notify("Wi-Fi 自动认证成功，网络已恢复")
@@ -340,6 +391,11 @@ local function autoAuthDone(result)
 end
 
 function M.attemptAutoAuth()
+  if not onCaptiveWifi() then
+    log("Not on captive Wi-Fi, stop auto auth")
+    stopChecks()
+    return
+  end
   if not creds then
     state.checking = false
     return
@@ -385,6 +441,10 @@ end
 -- ==================== 认证入口 ====================
 
 local function onCaptiveDetected(source)
+  if not onCaptiveWifi() then
+    log("Captive detected off captive Wi-Fi, ignore (" .. source .. ")")
+    return
+  end
   log("Captive portal detected (" .. source .. ")")
   stopAuthRetryTimer()
   state.checking = true
@@ -405,9 +465,18 @@ end
 
 local function createSlowPollTimer()
   state.checkTimer = hs.timer.doEvery(SLOW_INTERVAL, function()
+    if not onCaptiveWifi() then
+      log("Left captive Wi-Fi, stop slow poll")
+      stopChecks()
+      return
+    end
     if state.checking then return end
     state.checking = true
     probeNetwork(function(r)
+      if r == "skipped" then
+        stopChecks()
+        return
+      end
       if r == "captive" then
         if state.checkTimer then
           state.checkTimer:stop()
@@ -431,6 +500,7 @@ end
 
 local function startCheck()
   if state.checkTimer then return end
+  if not onCaptiveWifi() then return end
   log("Starting connectivity check")
 
   state.checking = false
@@ -439,10 +509,19 @@ local function startCheck()
   state.manualAttempts = 0
 
   state.checkTimer = hs.timer.doEvery(FAST_INTERVAL, function()
+    if not onCaptiveWifi() then
+      log("Left captive Wi-Fi, stop fast poll")
+      stopChecks()
+      return
+    end
     if state.checking then return end
     state.checking = true
 
     probeNetwork(function(result)
+      if result == "skipped" then
+        stopChecks()
+        return
+      end
       state.fastAttempts = state.fastAttempts + 1
 
       if result == "captive" then
@@ -481,11 +560,12 @@ end
 -- ==================== 对外接口 ====================
 
 function M.checkNow()
-  if not isWorkWifi(hs.wifi.currentNetwork()) then
-    log("Not on work Wi-Fi, skip manual check")
+  if not onCaptiveWifi() then
+    log("Not on captive Wi-Fi, skip manual check")
     return
   end
   probeNetwork(function(result)
+    if result == "skipped" then return end
     log("Manual check: " .. result)
     if result == "captive" then
       onCaptiveDetected("manual check")
@@ -498,11 +578,19 @@ function M.checkNow()
 end
 
 function M.onNetworkMaybeChanged()
-  if not isWorkWifi(hs.wifi.currentNetwork()) then return end
-  refreshIfaceInfo()
-  hs.timer.doAfter(2, function()
-    if state.checkTimer or state.authRetryTimer or state.checking then return end
-    startCheck()
+  -- SSIDChange/唤醒事件可能早于系统更新 currentNetwork，延迟后再判断
+  hs.timer.doAfter(1, function()
+    if not onCaptiveWifi() then
+      log("Not on captive Wi-Fi, stop checks")
+      if state.cnaApp then closeCaptiveAssistant() end
+      stopChecks()
+      return
+    end
+    refreshIfaceInfo()
+    hs.timer.doAfter(1, function()
+      if state.checkTimer or state.authRetryTimer or state.checking then return end
+      startCheck()
+    end)
   end)
 end
 
@@ -526,8 +614,11 @@ end)
 sleepCaptiveWatcher:start()
 
 backgroundCaptiveTimer = hs.timer.doEvery(60, function()
+  if not onCaptiveWifi() then
+    stopChecks()
+    return
+  end
   if state.checkTimer or state.authRetryTimer or state.checking then return end
-  if not isWorkWifi(hs.wifi.currentNetwork()) then return end
   probeNetwork(function(result)
     if result == "captive" then
       onCaptiveDetected("background check")
