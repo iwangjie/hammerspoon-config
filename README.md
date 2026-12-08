@@ -35,9 +35,9 @@ git clone git@github.com:iwangjie/hammerspoon-config.git ~/.hammerspoon
 
 ### 自动切换输入法
 
-具体看 `config.lua` 文件里面的 `appInputMethod` 值。当前英文输入法为 `com.apple.keylayout.ABC`，中文输入法为 `com.tencent.inputmethod.wetype.pinyin`。
+具体看 `config.lua` 文件里面的 `appInputMethod` 值。当前英文输入法为 `com.apple.keylayout.ABC`，中文输入法为 `app.msime.inputmethod.MetasequoiaIME.Shuangpin`。
 
-PS：目前配置的中文输入法是微信输入法。使用命令 `defaults read ~/Library/Preferences/com.apple.HIToolbox.plist | grep "Input Mode"` 获取输入法的 SourceID，然后配置 `defaultInput.lua` 文件。
+PS：目前配置的中文输入法是水杉输入法（双拼）。可用 `plutil -p "/Library/Input Methods/水杉输入法.app/Contents/Info.plist" | grep TISInputSourceID` 查看各模式的 SourceID，然后配置 `config.lua` 里的 `chineseInputSourceID`。
 
 ### 自动开关蓝牙
 
