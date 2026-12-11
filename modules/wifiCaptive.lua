@@ -137,7 +137,7 @@ end
 -- 这是唯一绕过 GBK 编码问题的方式：io.open("rb") 读原始字节，string.find 匹配 ASCII "UserName:"
 local function curlWriteToFile(args, callback)
   -- 先将 args 整理成 curl 参数字符串
-  local tmpfile = os.tmpname() .. ".txt"
+  local tmpfile = os.tmpname()
   local fullArgs = {}
   for _, a in ipairs(args) do
     table.insert(fullArgs, a)
@@ -191,27 +191,35 @@ local function getProbeUrl()
 end
 
 local function httpGet(url, callback)
-  curlWriteToFile({
+  local args = {
     "--max-time", tostring(PROBE_TIMEOUT), "--insecure", "-s",
     "--interface", WIFI_IF,
-    "-H", "Cookie: " .. creds.loginCookie,
     "-A", USER_AGENT,
-    url
-  }, callback)
+  }
+  if creds and creds.loginCookie and creds.loginCookie ~= "" then
+    table.insert(args, "-H")
+    table.insert(args, "Cookie: " .. creds.loginCookie)
+  end
+  table.insert(args, url)
+  curlWriteToFile(args, callback)
 end
 
 local function httpPost(url, data, callback)
-  curlWriteToFile({
+  local args = {
     "--max-time", tostring(PROBE_TIMEOUT), "--insecure", "-s",
     "--interface", WIFI_IF,
     "-X", "POST",
     "-H", "Content-Type: application/x-www-form-urlencoded",
     "-H", "Origin: " .. creds.portalBase,
-    "-H", "Cookie: " .. creds.loginCookie,
     "-A", USER_AGENT,
     "--data-raw", data,
-    url
-  }, callback)
+  }
+  if creds and creds.loginCookie and creds.loginCookie ~= "" then
+    table.insert(args, "-H")
+    table.insert(args, "Cookie: " .. creds.loginCookie)
+  end
+  table.insert(args, url)
+  curlWriteToFile(args, callback)
 end
 
 -- ==================== 探测 ====================

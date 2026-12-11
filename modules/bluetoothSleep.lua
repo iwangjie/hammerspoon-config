@@ -22,7 +22,8 @@ local function bluetoothSwitch(state)
         return
     end
 
-    hs.execute(path .. " --power " .. tostring(state), true)
+    local t = hs.task.new(path, nil, {"--power", tostring(state)})
+    if t then t:start() end
 end
 
 local function caffeinateCallback(eventType)

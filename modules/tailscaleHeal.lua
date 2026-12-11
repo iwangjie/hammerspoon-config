@@ -9,15 +9,22 @@ local interval = 1800
 local retryDelay = 60
 local retries = 1
 local pingTimeout = 8
+local pathEnv = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 
 local busy = false
 
 local function runNetheal()
     hs.printf("tailscaleHeal: 连续 %d 次 ping %s 不通，执行 netheal.sh", retries + 1, targetIP)
-    local healTask = task.new("/bin/bash", function(exitCode)
+    local healTask = task.new("/usr/bin/env", function(exitCode)
         busy = false
         hs.printf("tailscaleHeal: netheal.sh 结束，exit=%s", tostring(exitCode))
-    end, {nethealPath})
+    end, {"PATH=" .. pathEnv, "/bin/bash", nethealPath})
+
+    if not healTask then
+        busy = false
+        hs.printf("tailscaleHeal: netheal.sh 创建任务失败")
+        return
+    end
 
     local ok, err = healTask:start()
     if not ok then
@@ -44,6 +51,12 @@ local function ping(retriesLeft)
 
         runNetheal()
     end, {"-c", "3", "-W", "2000", "-t", tostring(pingTimeout), targetIP})
+
+    if not pingTask then
+        busy = false
+        hs.printf("tailscaleHeal: ping 创建任务失败")
+        return
+    end
 
     local ok, err = pingTask:start()
     if not ok then

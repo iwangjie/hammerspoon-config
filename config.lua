@@ -8,9 +8,6 @@ captiveWifis = {'SBY'}
 outputDeviceName = 'MacBook Pro扬声器'
 englishInputSourceID = 'com.apple.keylayout.ABC'
 chineseInputSourceID = 'app.msime.inputmethod.MetasequoiaIME.Shuangpin'
-remoteStateOwner = 'iwangjie'
-remoteStateRepo = 'mac-remote-state'
-remoteStateInterval = 20
 
 applist = {
     {shortcut = 'C',appname = 'Codex'},

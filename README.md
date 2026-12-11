@@ -81,37 +81,8 @@ Wi-Fi 中断重连后如果网关弹出认证页（Captive Portal），自动检
 
 企业微信会把 `wwmapp` 作为无界面后台进程常驻，关会议窗口后进程往往还在，所以只按进程是否存在判断会误拦微信。检测靠应用启动/退出、会议窗口显示/隐藏和显示器布局变化，不轮询。会议窗口关掉且只剩一块屏幕后，微信可正常打开；不会自动把微信重新拉起来。
 
-### 远程期望状态（GitHub）
+### 定时巡检（omp）
 
-电脑周期性读取私有仓库 [`iwangjie/mac-remote-state`](https://github.com/iwangjie/mac-remote-state) 里的 `desired.json`，当作期望状态，把本机拉齐。未写的字段不管。真正改过的动作会追加到同仓库的 `log.md`。
+每 30 分钟用 `omp -p` 执行一次 `prompts/checkmac.md` 只读巡检，检查 CPU、内存、磁盘、功耗/休眠和 FlClash 连接。正常时只在 Hammerspoon 控制台输出一行结果；发现异常时由提示词自行推送微信。上一轮还没结束时跳过本轮。
 
-手机控制页：<https://iwangjie.github.io/mac-remote/>（公开页面，不含密钥；第一次要在浏览器里填一个只对这个仓库有 Contents 读写权限的 fine-grained PAT）。
-
-也可以直接改仓库里的 JSON：
-
-```json
-{
-    "enabled": true,
-    "app": {
-        "uuremote": "running",
-        "zcode": "running"
-    },
-    "sys": {
-        "brightness": 20,
-        "caffeinate": "running"
-    }
-}
-```
-
-目前支持：
-
-* `enabled`：总开关。`false` 时电脑不再解析、对齐 `app` / `sys`，轮询降到约 120 秒只看这个字段。缺省视为 `true`。
-
-* `app.uuremote`：`running` 或 `stopped`。只看界面进程 `UURemote`，已经符合期望则不动，也不改 launchd。关掉时对除 `UURemoteDaemon` 以外的 UU 进程发 `SIGKILL`（普通退出会被拦成确认框）。UU 卡住时先写成 `stopped`，等日志确认后再改回 `running`。
-* `app.zcode`：`running` 或 `stopped`。只看 `/Applications/ZCode.app` 主进程。关掉时 SIGKILL 应用本体和 Computer Use helper，不碰 launchd。
-* `sys.brightness`：0–100 的整数。
-* `sys.caffeinate`：`running` 或 `stopped`。开启后挂一个 `caffeinate -dims` 进程，并加上 Hammerspoon 的防休眠 assertion。盖上盖子后系统仍可能睡；接电源时被唤醒后会尽量保持不休眠。`hs.reload()` 会丢掉 assertion，但会认已经在跑的 `caffeinate` 进程，对齐了不会再开一份。
-
-电脑读 GitHub 用的 token：优先 `private/github.lua`（把 `github.lua.example` 复制过去），没有则用本机已登录的 `gh auth token`。默认每 20 秒检查一次，可在 `config.lua` 里改 `remoteStateOwner` / `remoteStateRepo` / `remoteStateInterval`。Hammerspoon 控制台可执行 `remoteState.reconcileNow()` 立即对齐，或 `remoteState.status()` 看本机当前值。
-
-这会覆盖定时开关 UU（每天 06:00 打开、10:00 关掉）：只要远程还写着 `running`，10:00 杀掉之后最多 20 秒又会被拉起来。想让定时任务说了算，就把远程里的 `uuremote` 删掉。
+控制台可执行 `ompPatrol.checkNow()` 立即巡检，或 `ompPatrol.status()` 查看上一轮状态。

@@ -44,13 +44,13 @@ hs.hotkey.bind({'ctrl', 'cmd'}, ".", function()
     if not appObject then return end
 
     hs.alert.show("App path:        "
-    ..appObject:path()
+    ..tostring(appObject:path())
     .."\n"
     .."App name:      "
-    ..appObject:name()
+    ..tostring(appObject:name())
     .."\n"
     .."IM source id:  "
-    ..hs.keycodes.currentSourceID())
+    ..tostring(hs.keycodes.currentSourceID()))
 end)
 
 -- Handle cursor focus and application's screen manage.
